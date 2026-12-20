@@ -41,6 +41,9 @@ import com.muhannadsatlink.cnmovie.SubUtil.toAss
 
 class MediaDownloader(private val act: AppCompatActivity, private val web: WebView) {
 
+    // نقراها مرة وحدة على الخيط الرئيسي؛ قراءة إعدادات WebView من خيط ثاني تطيّح العملية
+    private val ua: String = web.settings.userAgentString
+
     private data class Sub(val url: String, val label: String)
 
     /** روابط الفيديو والترجمة اللي مرّت بالشبكة أثناء التصفح */
@@ -276,7 +279,6 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     private fun openWith(url: String, sub: String?) {
         val page = web.url ?: ""
         val cookie = CookieManager.getInstance().getCookie(url) ?: ""
-        val ua = web.settings.userAgentString
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*").apply {
             putExtra("title", title())
             // MX Player
@@ -705,7 +707,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     private fun probe(v: VInfo) {
         val headers = HashMap<String, String>().apply {
             CookieManager.getInstance().getCookie(v.url)?.let { put("Cookie", it) }
-            put("User-Agent", web.settings.userAgentString)
+            put("User-Agent", ua)
             lastReferer?.let { put("Referer", it) }
         }
         try {
@@ -796,7 +798,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         try {
             val clean = safe(name)
             DownloadService.enqueue(act, url, clean, CookieManager.getInstance().getCookie(url) ?: "",
-                web.settings.userAgentString, web.url ?: "")
+                ua, web.url ?: "")
             if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(act, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
             toast(if (Prefs.get(act, Prefs.WIFI_ONLY, false)) "انضاف للتحميلات (واي فاي فقط): $clean" else "بدأ التحميل: $clean")
@@ -810,13 +812,27 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         toast("جارِ تجهيز الترجمة…")
         val id = "s" + System.nanoTime()
         val wantAr = arabicHint ?: base.contains("عربي")
-        synchronized(pending) { pending[id] = PendingSub(url, format, base, wantAr) }
-        val q = org.json.JSONObject.quote(url)
-        web.evaluateJavascript("window.CNSub ? (CNSub('$id', $q, $wantAr), 'ok') : 'no'") { r ->
-            if (!r.contains("ok")) onSubResult(id, "error", "no CNSub")
-        }
-        // احتياط إذا الصفحة ما ردّت
-        web.postDelayed({ if (synchronized(pending) { pending.containsKey(id) }) onSubResult(id, "error", "timeout") }, 12000)
+        // 1) تحميل مباشر من السيرفر (الأسرع، وما يتأثر بقيود المتصفح)
+        Thread {
+            try {
+                val cues = parse(decode(fetch(url)))
+                if (cues.isNotEmpty() && (!wantAr || hasArabic(cues))) {
+                    log("SUB ok direct cues=${cues.size}")
+                    writeSub(cues, format, base)
+                    return@Thread
+                }
+                log("SUB direct not usable cues=${cues.size} arabic=${hasArabic(cues)}")
+            } catch (e: Throwable) { log("SUB direct ${e.javaClass.simpleName}: ${e.message}") }
+            // 2) احتياط: عن طريق الصفحة (الملف اللي نزّله المشغّل أو النص المعروض)
+            act.runOnUiThread {
+                synchronized(pending) { pending[id] = PendingSub(url, format, base, wantAr) }
+                val q = org.json.JSONObject.quote(url)
+                web.evaluateJavascript("window.CNSub ? (CNSub('$id', $q, $wantAr), 'ok') : 'no'") { r ->
+                    if (!r.contains("ok")) onSubResult(id, "error", "no CNSub")
+                }
+                web.postDelayed({ if (synchronized(pending) { pending.containsKey(id) }) onSubResult(id, "error", "timeout") }, 12000)
+            }
+        }.start()
     }
 
     private var lastReferer: String? = null
@@ -826,7 +842,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         c.connectTimeout = timeout; c.readTimeout = timeout + 5000
         lastReferer?.let { c.setRequestProperty("Referer", it) }
         CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
-        c.setRequestProperty("User-Agent", web.settings.userAgentString)
+        c.setRequestProperty("User-Agent", ua)
         return c.inputStream.use { it.readBytes() }.also { c.disconnect() }
     }
 
