@@ -30,7 +30,7 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 data class DlTask(
-    val id: String, val url: String, val name: String,
+    val id: String, val url: String, var name: String,
     val cookie: String, val ua: String, val referer: String,
     var total: Long = -1, var done: Long = 0,
     var status: String = "queued", // queued, running, paused, done, failed, wifi
@@ -242,6 +242,12 @@ class DownloadService : Service() {
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 t.uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)?.toString() ?: error("تعذّر إنشاء الملف")
+                // الاسم الفعلي (النظام يضيف «(1)» إذا الاسم موجود) حتى الترجمة تطابقه
+                try {
+                    contentResolver.query(Uri.parse(t.uri), arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0)?.let { t.name = it }
+                    }
+                } catch (_: Throwable) { }
                 DlStore.put(this, t)
             }
             return contentResolver.openOutputStream(Uri.parse(t.uri), if (append) "wa" else "wt") ?: error("تعذّر فتح الملف")

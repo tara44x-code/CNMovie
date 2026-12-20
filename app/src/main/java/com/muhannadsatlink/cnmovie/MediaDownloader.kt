@@ -99,7 +99,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     }
 
     // ---------- الترجمة عن طريق الصفحة نفسها ----------
-    private class PendingSub(val url: String, val format: String, val base: String, val wantAr: Boolean)
+    private class PendingSub(val url: String, val format: String, val base: String, val wantAr: Boolean, val videoId: String? = null)
     private fun hasArabic(c: List<Cue>) = c.take(400).sumOf { q -> q.text.count { it in '\u0600'..'\u06FF' } } > 30
     private val pending = HashMap<String, PendingSub>()
 
@@ -121,7 +121,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                     act.runOnUiThread { toast("الترجمة العربية بعدها ما وصلت. فعّل الترجمة العربية بالمشغّل، خليها تشتغل كم ثانية، وارجع حمّل.") }
                     return@Thread
                 }
-                writeSub(cues, p.format, p.base)
+                writeSub(cues, p.format, p.base, p.videoId)
             } catch (e: Throwable) {
                 log("SUB ERR ${e.javaClass.simpleName}: ${e.message} ${p.url}")
                 act.runOnUiThread { toast("تعذّر تحميل الترجمة — اضغط «نسخ تقرير التشخيص» ودزّه") }
@@ -129,8 +129,17 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         }.start()
     }
 
-    private fun writeSub(cues: List<Cue>, format: String, base: String) {
+    private fun writeSub(cues: List<Cue>, format: String, base0: String, videoId: String? = null) {
         val out = when (format) { "VTT" -> toVtt(cues); "ASS" -> toAss(cues); else -> toSrt(cues) }
+        // ننتظر الفيلم ينحفظ وناخذ اسمه الفعلي (إذا النظام ضاف «(1)» الترجمة تاخذ نفس الشي)
+        var base = base0
+        if (videoId != null) {
+            for (i in 0 until 40) {
+                val t = DlStore.get(act, videoId) ?: break
+                if (t.uri.isNotEmpty()) { base = t.name.substringBeforeLast('.'); break }
+                Thread.sleep(500)
+            }
+        }
         val name = safe("$base.${format.lowercase()}")
         save(name, out.toByteArray(Charsets.UTF_8))
         act.runOnUiThread { toast(if (cues.isEmpty()) "الترجمة فارغة" else "انحفظت الترجمة: Download/CN.MOVIE/$name") }
@@ -655,9 +664,10 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                 })
                 c.addView(TextView(act).apply { text = "\u200F" + detail(v); setTextColor(muted); textSize = 13f; setPadding(0, px(3), 0, 0) })
                 c.setOnClickListener {
-                    val base = "${title()} ${v.quality}"
-                    downloadFile(v.url, "$base.${v.ext.lowercase()}")
-                    if (withSub.isChecked && arabic != null) downloadSub(arabic.url, subFormat, base, arabic.label.contains("عرب"))
+                    // اسم الفيلم فقط، والترجمة بنفس الاسم بالضبط
+                    val base = title()
+                    val vid = downloadFile(v.url, "$base.${v.ext.lowercase()}")
+                    if (withSub.isChecked && arabic != null) downloadSub(arabic.url, subFormat, base, true, vid)
                     dialog.dismiss()
                 }
                 videoBox.addView(c)
@@ -678,7 +688,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                 val c = card()
                 c.addView(TextView(act).apply { text = "ترجمة ${sb.label}"; setTextColor(Color.WHITE); textSize = 15f; setTypeface(typeface, Typeface.BOLD) })
                 c.addView(TextView(act).apply { text = "تنحفظ بالصيغة المختارة أعلاه"; setTextColor(muted); textSize = 12f })
-                c.setOnClickListener { downloadSub(sb.url, subFormat, "${title()} ${sb.label}"); dialog.dismiss() }
+                c.setOnClickListener { downloadSub(sb.url, subFormat, title(), true); dialog.dismiss() }
                 root.addView(c)
             }
         }
@@ -807,21 +817,22 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     }
 
     // ---------- تحميل الملفات ----------
-    private fun downloadFile(url: String, name: String) {
-        try {
+    private fun downloadFile(url: String, name: String): String? {
+        return try {
             val clean = safe(name)
-            DownloadService.enqueue(act, url, clean, CookieManager.getInstance().getCookie(url) ?: "",
-                ua, web.url ?: "")
+            val t = DownloadService.enqueue(act, url, clean, CookieManager.getInstance().getCookie(url) ?: "", ua, web.url ?: "")
             if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(act, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
             toast(if (Prefs.get(act, Prefs.WIFI_ONLY, false)) "انضاف للتحميلات (واي فاي فقط): $clean" else "بدأ التحميل: $clean")
+            t.id
         } catch (e: Exception) {
             log("DL ERR ${e.message}")
             toast("تعذّر التحميل")
+            null
         }
     }
 
-    private fun downloadSub(url: String, format: String, base: String, arabicHint: Boolean? = null) {
+    private fun downloadSub(url: String, format: String, base: String, arabicHint: Boolean? = null, videoId: String? = null) {
         toast("جارِ تجهيز الترجمة…")
         val id = "s" + System.nanoTime()
         val wantAr = arabicHint ?: base.contains("عربي")
@@ -831,14 +842,14 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                 val cues = parse(decode(fetch(url)))
                 if (cues.isNotEmpty() && (!wantAr || hasArabic(cues))) {
                     log("SUB ok direct cues=${cues.size}")
-                    writeSub(cues, format, base)
+                    writeSub(cues, format, base, videoId)
                     return@Thread
                 }
                 log("SUB direct not usable cues=${cues.size} arabic=${hasArabic(cues)}")
             } catch (e: Throwable) { log("SUB direct ${e.javaClass.simpleName}: ${e.message}") }
             // 2) احتياط: عن طريق الصفحة (الملف اللي نزّله المشغّل أو النص المعروض)
             act.runOnUiThread {
-                synchronized(pending) { pending[id] = PendingSub(url, format, base, wantAr) }
+                synchronized(pending) { pending[id] = PendingSub(url, format, base, wantAr, videoId) }
                 val q = org.json.JSONObject.quote(url)
                 web.evaluateJavascript("window.CNSub ? (CNSub('$id', $q, $wantAr), 'ok') : 'no'") { r ->
                     if (!r.contains("ok")) onSubResult(id, "error", "no CNSub")
@@ -861,13 +872,22 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
 
     private fun save(name: String, data: ByteArray) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // إذا موجود بنفس الاسم نكتب فوقه (حتى ما يصير «(1)» ويختلف الاسم عن الفيلم)
+            val col = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val existing = act.contentResolver.query(col, arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?", arrayOf(name, "%CN.MOVIE%"), null)?.use { c ->
+                if (c.moveToFirst()) android.content.ContentUris.withAppendedId(col, c.getLong(0)) else null }
+            if (existing != null) {
+                act.contentResolver.openOutputStream(existing, "wt")!!.use { it.write(data) }
+                return
+            }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 // نوع عام حتى أندرويد ما يضيف .txt لآخر الاسم
                 put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CN.MOVIE")
             }
-            val uri = act.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("no uri")
+            val uri = act.contentResolver.insert(col, values) ?: error("no uri")
             act.contentResolver.openOutputStream(uri)!!.use { it.write(data) }
         } else {
             @Suppress("DEPRECATION")
