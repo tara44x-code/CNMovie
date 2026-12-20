@@ -219,10 +219,23 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         }
     }
 
+    /** ترجمة عربية وحدة بس: الخاصة بالفيلم المفتوح، ونفضّل SRT */
+    private fun oneArabic(subs: Map<String, String>): List<Sub> {
+        fun isAr(u: String, l: String) = l.contains("عرب") || l.lowercase().let { it == "ar" || it.startsWith("arab") } ||
+            Regex("[_./-](ar|ara|arabic)[_./-]", RegexOption.IGNORE_CASE).containsMatchIn(u.substringBefore('?'))
+        val ar = subs.entries.filter { isAr(it.key, it.value) }
+        // الأولوية بترتيب الخريطة: أول اللي إجت من API الفيلم الحالي
+        val firstId = ar.firstOrNull()?.key?.substringBefore('?')?.substringAfterLast('/')?.substringBeforeLast('.') ?: return emptyList()
+        val same = ar.filter { it.key.substringBefore('?').substringAfterLast('/').substringBeforeLast('.') == firstId }
+        val pick = same.firstOrNull { it.key.substringBefore('?').lowercase().endsWith(".srt") } ?: same.first()
+        log("SUB pick ${pick.key.take(160)} (arabic candidates=${ar.size})")
+        return listOf(Sub(pick.key, "عربي"))
+    }
+
     private fun openDialog(videos: Map<String, String>, subs: Map<String, String>) {
         run {
             try {
-                buildDialog(videos, subs.entries.mapIndexed { i, e -> Sub(e.key, e.value.ifBlank { "${i + 1}" }) })
+                buildDialog(videos, oneArabic(subs))
             } catch (e: Throwable) {
                 CrashLog.save(act, e)
                 toast("صار خطأ بنافذة التحميل، انحفظ تقريره")

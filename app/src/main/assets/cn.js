@@ -5,7 +5,14 @@
   var M = window.__cnMedia = { v: {}, s: {}, log: [], body: {}, fail: [] };
   function failed(u, st) { if (M.fail.length < 30) M.fail.push(st + ' ' + String(u).slice(0, 200)); }
   var RX = /https?:\/\/[^"'\s\\<>]+?\.(mp4|mkv|webm|m4v|srt|vtt|ass|ssa)(\?[^"'\s\\<>]*)?/gi;
+  var curPath = location.pathname;
+  function fresh() {
+    if (location.pathname === curPath) return;
+    curPath = location.pathname;
+    M.v = {}; M.s = {}; M.body = {}; M.meta = null;  // فيلم جديد: ننسى روابط الفيلم القديم
+  }
   function add(u, label) {
+    fresh();
     var p = u.split('?')[0].toLowerCase();
     if (/\.(srt|vtt|ass|ssa)$/.test(p)) { if (!M.s[u] || label) M.s[u] = label || M.s[u] || ''; }
     else if (/\.(mp4|mkv|webm|m4v)$/.test(p)) { if (!M.v[u] || label) M.v[u] = label || M.v[u] || ''; }
@@ -43,6 +50,7 @@
       /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/.test(h);
   }
   function scanText(t, url) {
+    fresh();
     if (!t || t.length > 3000000) return;
     if (typeof t === 'string' && looksSub(t)) {
       var keys = Object.keys(M.body); if (keys.length > 8) delete M.body[keys[0]];
