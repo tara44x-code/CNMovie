@@ -1,3 +1,27 @@
+
+// ---------- تخطي صفحة «حمّل تطبيق سينمانا» (/mobile;oldUrl=...) بالانتقال المباشر ----------
+(function () {
+  if (window.top !== window) return;
+  function out() {
+    var p = location.pathname;
+    if (!/^\/mobile/i.test(p)) return;
+    var n = 0; try { n = +(sessionStorage.getItem('cnMob') || 0); } catch (e) {}
+    var m = p.match(/oldUrl=([^;]+)/i);
+    var dest = '/' + (m ? decodeURIComponent(m[1]).replace(/^\/+/, '') : 'home');
+    if (n < 3) {
+      try { sessionStorage.setItem('cnMob', String(n + 1)); } catch (e) {}
+      location.replace(location.origin + dest);
+    }
+  }
+  out();
+  // الموقع يغيّر العنوان بدون تحميل جديد (SPA)
+  ['pushState', 'replaceState'].forEach(function (k) {
+    var o = history[k];
+    history[k] = function () { var r = o.apply(this, arguments); setTimeout(out, 0); return r; };
+  });
+  window.addEventListener('popstate', function () { setTimeout(out, 0); });
+  setInterval(function () { try { if (!/^\/mobile/i.test(location.pathname)) sessionStorage.removeItem('cnMob'); } catch (e) {} out(); }, 1500);
+})();
 // ---------- لقط روابط الجودات والترجمات من ردود الموقع (fetch / XHR) ----------
 (function () {
   if (window.__cnHook) return;

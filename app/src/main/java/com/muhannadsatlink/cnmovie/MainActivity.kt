@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var lastBack = 0L
     private var splashHidden = false
     private var pageReady = false
+    private var mobileHops = 0
     private val introStart = SystemClock.uptimeMillis()
     private val INTRO_MS = 7000L   // مدة شعار البداية
     private val INTRO_MAX_MS = 11000L
@@ -194,6 +195,11 @@ class MainActivity : AppCompatActivity() {
 
             private var lastPath: String? = null
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                // احتياط من جهة التطبيق: صفحة «حمّل التطبيق» نتجاوزها للرئيسية
+                if (url != null && Regex("://[^/]+/mobile", RegexOption.IGNORE_CASE).containsMatchIn(url) && !original) {
+                    val dest = Regex("oldUrl=([^;?#]+)", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)?.let { Uri.decode(it).trimStart('/') } ?: "home"
+                    if (mobileHops++ < 3) view.post { view.loadUrl("https://cinemana.shabakaty.com/$dest") }
+                } else if (url != null) mobileHops = 0
                 val path = url?.let { Uri.parse(it).path }
                 if (path != lastPath) { lastPath = path; downloader.clear() }
             }
