@@ -366,8 +366,9 @@ window.CNSub = function (id, url, wantAr) {
       // نخفي بس التنبيه الطاير (position fixed/absolute)، مو صفحة الخطأ الكاملة
       var n = e;
       for (var up = 0; up < 6 && n && n !== document.body; up++) {
-        var pos = getComputedStyle(n).position;
-        if (pos === 'fixed' || (pos === 'absolute' && n.getBoundingClientRect().height < window.innerHeight * 0.5)) {
+        var pos = getComputedStyle(n).position, rh = n.getBoundingClientRect().height;
+        // تنبيه صغير طاير فقط؛ صفحة الخطأ الكاملة تبقى ظاهرة
+        if ((pos === 'fixed' || pos === 'absolute') && rh > 0 && rh < window.innerHeight * 0.3 && document.body.innerText.length > 400) {
           n.style.setProperty('display', 'none', 'important');
           break;
         }
@@ -375,6 +376,15 @@ window.CNSub = function (id, url, wantAr) {
       }
     }
   }
+
+  // إذا الصفحة بقت فارغة 12 ثانية نحدّثها مرة وحدة
+  setTimeout(function () {
+    try {
+      if (document.body && txt(document.body).length < 20 && !sessionStorage.getItem('cnReloaded')) {
+        sessionStorage.setItem('cnReloaded', '1'); location.reload();
+      }
+    } catch (e) {}
+  }, 12000);
 
   var timer = null;
   new MutationObserver(function () {

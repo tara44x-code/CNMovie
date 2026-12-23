@@ -22,6 +22,18 @@ object SettingsDialog {
         val cyan = Color.parseColor("#22E4FF"); val pink = Color.parseColor("#FF2BD6")
         val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(8), px(20), px(8)); layoutDirection = View.LAYOUT_DIRECTION_RTL }
 
+        // شعار المطوّر المتحرك
+        root.addView(android.widget.ImageView(a).apply {
+            adjustViewBounds = true; scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                try {
+                    val d = android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(a.resources, R.raw.dev_logo))
+                    setImageDrawable(d)
+                    (d as? android.graphics.drawable.AnimatedImageDrawable)?.apply { repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE; start() }
+                } catch (_: Throwable) { }
+            }
+        }, LinearLayout.LayoutParams(-1, px(150)))
+
         fun sw(title: String, sub: String, key: String, def: Boolean, onChange: ((SwitchCompat, Boolean) -> Unit)? = null) {
             val s = SwitchCompat(a).apply {
                 text = title; textSize = 16f; setTextColor(Color.WHITE)
