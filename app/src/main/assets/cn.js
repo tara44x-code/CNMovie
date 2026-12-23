@@ -1,27 +1,3 @@
-
-// ---------- تخطي صفحة «حمّل تطبيق سينمانا» (/mobile;oldUrl=...) بالانتقال المباشر ----------
-(function () {
-  if (window.top !== window) return;
-  function out() {
-    var p = location.pathname;
-    if (!/^\/mobile/i.test(p)) return;
-    var n = 0; try { n = +(sessionStorage.getItem('cnMob') || 0); } catch (e) {}
-    var m = p.match(/oldUrl=([^;]+)/i);
-    var dest = '/' + (m ? decodeURIComponent(m[1]).replace(/^\/+/, '') : 'home');
-    if (n < 3) {
-      try { sessionStorage.setItem('cnMob', String(n + 1)); } catch (e) {}
-      location.replace(location.origin + dest);
-    }
-  }
-  out();
-  // الموقع يغيّر العنوان بدون تحميل جديد (SPA)
-  ['pushState', 'replaceState'].forEach(function (k) {
-    var o = history[k];
-    history[k] = function () { var r = o.apply(this, arguments); setTimeout(out, 0); return r; };
-  });
-  window.addEventListener('popstate', function () { setTimeout(out, 0); });
-  setInterval(function () { try { if (!/^\/mobile/i.test(location.pathname)) sessionStorage.removeItem('cnMob'); } catch (e) {} out(); }, 1500);
-})();
 // ---------- لقط روابط الجودات والترجمات من ردود الموقع (fetch / XHR) ----------
 (function () {
   if (window.__cnHook) return;
@@ -305,7 +281,7 @@ window.CNSub = function (id, url, wantAr) {
     }
   }
   // ---------- حذف عناصر ما نحتاجها من القائمة ----------
-  var HIDE = ['مركز المساعدة', 'تطبيقات شبكتي', 'كود الجهاز', 'التحقق من كود', 'التحقق من الكود'];
+  var HIDE = ['مركز المساعدة', 'تطبيقات شبكتي', 'التحقق من كود', 'التحقق من الكود'];
   function hideEl(e) { if (e) e.style.setProperty('display', 'none', 'important'); }
   function prune() {
     var els = document.querySelectorAll('a,button,li,span,div,p');
@@ -315,21 +291,26 @@ window.CNSub = function (id, url, wantAr) {
       var t = txt(e);
       if (HIDE.indexOf(t) !== -1) hideEl(e.closest('li,a,button,mat-list-item,[role=listitem],[role=menuitem]') || e.parentElement);
     }
-    // «كود الجهاز»: نخفي الحقل اللي بين العنوان والزر هم
+    // عنصر صغير فقط (أقل من 160 بكسل طول) وما يحتوي محتوى الصفحة،
+    // حتى ما نخفي الصفحة كلها وهي بعدها تتحمّل
+    function small(e) {
+      if (!e || e === document.body || e === document.documentElement) return false;
+      if (e.querySelector('router-outlet,app-root,video,iframe,img[src*="poster"]')) return false;
+      var r = e.getBoundingClientRect();
+      return r.height > 0 && r.height < 160;
+    }
+    // «كود الجهاز»: العنوان والحقل وزر التحقق
     for (var q = 0; q < els.length; q++) {
       if (txt(els[q]) !== 'كود الجهاز' || els[q].childElementCount > 1) continue;
       var nx = els[q].nextElementSibling, guard = 0;
-      while (nx && guard++ < 4) { var nt = txt(nx); hideEl(nx); if (nt.indexOf('التحقق') !== -1) break; nx = nx.nextElementSibling; }
-      var pb = els[q].parentElement;
-      if (pb && pb.querySelectorAll('input').length <= 1 && txt(pb).length < 60) hideEl(pb);
+      while (nx && guard++ < 4) { var nt = txt(nx); if (small(nx)) hideEl(nx); if (nt.indexOf('التحقق') !== -1) break; nx = nx.nextElementSibling; }
+      if (small(els[q])) hideEl(els[q]);
     }
-    // سطر «Cinemana 2026 Powered by شبكتي» بأسفل الصفحات
+    // سطر «Cinemana 2026 Powered by شبكتي» فقط
     for (var f = 0; f < els.length; f++) {
-      var ft = txt(els[f]);
-      if (ft.length > 60 || !/powered\s*by/i.test(ft)) continue;
-      var fb = els[f];
-      for (var u2 = 0; u2 < 3 && fb.parentElement && /powered\s*by/i.test(txt(fb.parentElement)) && txt(fb.parentElement).length < 80; u2++) fb = fb.parentElement;
-      hideEl(fb);
+      var fe = els[f], ft = txt(fe);
+      if (ft.length > 45 || !/powered\s*by/i.test(ft) || fe.childElementCount > 3) continue;
+      if (small(fe)) hideEl(fe);
     }
     var soc = document.querySelectorAll('a[href*="twitter.com"],a[href*="x.com/"],a[href*="youtube.com"],a[href*="youtu.be"],a[href*="t.me/"],a[href*="telegram"],a[href*="instagram.com"],a[href*="facebook.com"],a[href*="tiktok.com"]');
     var parents = [];
