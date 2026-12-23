@@ -212,7 +212,8 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                             walk(org.json.JSONTokener(body).nextValue(), vids, subs)
                         } catch (e: Throwable) { log("SEASON $kind $id ${e.message}") }
                     }
-                    val pick = pickQuality(vids, quality) ?: run { log("SEASON no video $id"); continue }
+                    val pick = pickQuality(vids, quality)
+                    if (pick == null) { log("SEASON no video $id"); continue }
                     val name = String.format("%s S%02dE%02d", series, season, ep)
                     val sub = if (withSub) oneArabic(subs).firstOrNull() else null
                     act.runOnUiThread {
