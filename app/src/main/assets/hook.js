@@ -2,14 +2,14 @@
 (function () {
   if (window.__cnHook) return;
   window.__cnHook = true;
-  var M = window.__cnMedia = { v: {}, s: {}, log: [], body: {}, fail: [] };
+  var M = window.__cnMedia = { v: {}, s: {}, log: [], body: {}, fail: [], eps: {} };
   function failed(u, st) { if (M.fail.length < 30) M.fail.push(st + ' ' + String(u).slice(0, 200)); }
   var RX = /https?:\/\/[^"'\s\\<>]+?\.(mp4|mkv|webm|m4v|srt|vtt|ass|ssa)(\?[^"'\s\\<>]*)?/gi;
   var curPath = location.pathname;
   function fresh() {
     if (location.pathname === curPath) return;
     curPath = location.pathname;
-    M.v = {}; M.s = {}; M.body = {}; M.meta = null;  // فيلم جديد: ننسى روابط الفيلم القديم
+    M.v = {}; M.s = {}; M.body = {}; M.meta = null;  // فيلم جديد: ننسى روابط الفيلم القديم (الحلقات نخليها)
   }
   function add(u, label) {
     fresh();
@@ -30,9 +30,13 @@
       if (here || !M.meta) M.meta = {
         en: en || '', ar: ar || '', year: String(o.year || o.releaseYear || '').slice(0, 4),
         season: o.season || o.seasonNumber || '', ep: o.episodeNummer || o.episodeNumber || o.episode || '',
-        series: String(o.kind || o.type || '').toLowerCase(), here: here
+        series: String(o.kind || o.type || '').toLowerCase(), here: here,
+        poster: o.imgObjUrl || o.imgMediumThumbObjUrl || o.img || o.poster || o.imgThumbObjUrl || ''
       };
     }
+    // حلقات المسلسل (للتالي/السابق وتحميل الموسم)
+    var eid = o.nb || o.id, en2 = o.episodeNummer || o.episodeNumber || o.episode, sn2 = o.season || o.seasonNumber;
+    if (eid && en2 && sn2 && !isNaN(+en2) && !isNaN(+sn2)) M.eps[String(eid)] = { s: +sn2, e: +en2 };
     var label = '';
     for (var k = 0; k < LKEYS.length && !label; k++) {
       var x = o[LKEYS[k]];

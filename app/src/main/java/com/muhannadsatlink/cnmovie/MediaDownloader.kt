@@ -148,12 +148,14 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     // ---------- النافذة ----------
     // ---------- اسم الفيلم الحقيقي ----------
     @Volatile private var cachedTitle = ""
+    @Volatile private var cachedPoster = ""
 
     private fun loadTitle(then: () -> Unit) {
         web.evaluateJavascript(TITLE_JS) { raw ->
             try {
                 val j = JSONObject(org.json.JSONTokener(raw).nextValue() as String)
                 cachedTitle = buildTitle(j)
+                cachedPoster = j.optJSONObject("m")?.optString("poster")?.takeIf { it.startsWith("http") } ?: cachedPoster
                 log("TITLE '$cachedTitle' ${raw.take(300)}")
             } catch (e: Throwable) { log("TITLE ERR ${e.message}") }
             then()
@@ -182,7 +184,57 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
         return ""
     }
 
-    fun show() { loadTitle { showNow() } }
+    fun show() {
+        loadTitle {
+            web.evaluateJavascript("(window.CN && CN.season) ? CN.season() : ''") { raw ->
+                seasonEps = try {
+                    val a = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
+                    (0 until a.length()).map { i -> a.getJSONObject(i).let { Triple(it.getString("id"), it.getInt("s"), it.getInt("e")) } }
+                } catch (_: Throwable) { emptyList() }
+                showNow()
+            }
+        }
+    }
+
+    // ---------- تحميل موسم كامل ----------
+    private fun downloadSeason(eps: List<Pair<String, Int>>, season: Int, quality: String, withSub: Boolean) {
+        val series = title().replace(Regex("\\s*S\\d{1,2}E\\d{1,3}.*$", RegexOption.IGNORE_CASE), "").replace(Regex("\\s*\\(\\d{4}\\)$"), "").trim()
+        val fmt = subFormat
+        toast("جارِ تجهيز ${eps.size} حلقة…")
+        Thread {
+            var ok = 0
+            for ((id, ep) in eps) {
+                try {
+                    val vids = LinkedHashMap<String, String>(); val subs = LinkedHashMap<String, String>()
+                    listOf("transcoddedFiles", "translationFiles").forEach { kind ->
+                        try {
+                            val body = String(fetch("https://cinemana.shabakaty.com/api/android/$kind/id/$id", 10000), Charsets.UTF_8).trim()
+                            walk(org.json.JSONTokener(body).nextValue(), vids, subs)
+                        } catch (e: Throwable) { log("SEASON $kind $id ${e.message}") }
+                    }
+                    val pick = pickQuality(vids, quality) ?: run { log("SEASON no video $id"); continue }
+                    val name = String.format("%s S%02dE%02d", series, season, ep)
+                    val sub = if (withSub) oneArabic(subs).firstOrNull() else null
+                    act.runOnUiThread {
+                        val vid = downloadFile(pick, "$name.${ext(pick, "mp4")}", quiet = true)
+                        if (sub != null) downloadSub(sub.url, fmt, name, true, vid)
+                    }
+                    ok++
+                    Thread.sleep(300)
+                } catch (e: Throwable) { log("SEASON ERR $id ${e.message}") }
+            }
+            act.runOnUiThread { toast(if (ok > 0) "انضافت $ok حلقة للتحميلات" else "تعذّر تجهيز الحلقات — جرّب مرة ثانية") }
+        }.start()
+    }
+
+    private fun pickQuality(v: Map<String, String>, want: String): String? {
+        if (v.isEmpty()) return null
+        fun num(l: String) = Regex("(\\d{3,4})").find(l)?.value?.toIntOrNull() ?: 0
+        val sorted = v.entries.sortedByDescending { num(it.value) }
+        val w = num(want)
+        if (w == 0) return sorted.first().key
+        return (sorted.firstOrNull { num(it.value) == w } ?: sorted.firstOrNull { num(it.value) in 1 until w } ?: sorted.last()).key
+    }
 
     private fun showNow() {
         web.evaluateJavascript(SCAN_JS) { raw ->
@@ -425,7 +477,10 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     // ---------- قائمة التحميلات داخل التطبيق ----------
     var onPickVideo: (() -> Unit)? = null
 
-    fun showDownloads() {
+    fun showDownloads() { act.startActivity(Intent(act, LibraryActivity::class.java)) }
+
+    @Suppress("unused")
+    fun showDownloadsDialog() {
         val dp = act.resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
         val list = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(px(18), px(6), px(18), px(10)); layoutDirection = View.LAYOUT_DIRECTION_RTL }
@@ -588,6 +643,9 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
 
     private var subFormat = "SRT"
 
+    /** حلقات الموسم: (رقم الفيديو، الموسم، الحلقة) */
+    private var seasonEps: List<Triple<String, Int, Int>> = emptyList()
+
     private fun buildDialog(videos: Map<String, String>, subs: List<Sub>) {
         val dp = act.resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
@@ -679,6 +737,38 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
             root.addView(videoBox)
             renderVideos()
         }
+        // ---------- تحميل الموسم كامل ----------
+        if (seasonEps.size > 1) {
+            val s = seasonEps.first().second
+            root.addView(section("الموسم $s كامل"))
+            val qualities = listOf("أعلى جودة", "1080p", "720p", "480p")
+            var qIdx = 0
+            val qRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+            val qViews = ArrayList<TextView>()
+            fun paintQ() = qViews.forEachIndexed { i, v ->
+                val on = i == qIdx
+                v.setTextColor(if (on) Color.WHITE else muted)
+                v.background = GradientDrawable().apply { cornerRadius = 18 * dp
+                    if (on) { colors = intArrayOf(cyan, Color.parseColor("#2A7BFF")); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                    else { setColor(Color.parseColor("#12101F")); setStroke(px(1), Color.parseColor("#2A2540")) } }
+            }
+            qualities.forEachIndexed { i, q ->
+                val v = TextView(act).apply { text = q; textSize = 13f; setPadding(px(12), px(6), px(12), px(6)); setOnClickListener { qIdx = i; paintQ() } }
+                qViews += v; qRow.addView(v, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+            }
+            paintQ()
+            root.addView(qRow)
+            val sc = card()
+            sc.background = GradientDrawable().apply { setColor(Color.parseColor("#0E0C1A")); cornerRadius = 14 * dp; setStroke(px(2), cyan) }
+            sc.addView(TextView(act).apply { text = "تحميل الموسم $s كامل — ${seasonEps.size} حلقة"; setTextColor(Color.WHITE); textSize = 16f; setTypeface(typeface, Typeface.BOLD) })
+            sc.addView(TextView(act).apply { text = "كل حلقة ويّا ترجمتها العربية بنفس الاسم • تحميلين بنفس الوقت والباقي بالدور"; setTextColor(muted); textSize = 12f })
+            sc.setOnClickListener {
+                downloadSeason(seasonEps.map { it.first to it.third }, s, qualities[qIdx], withSub.isChecked || arabic == null)
+                dialog.dismiss()
+            }
+            root.addView(sc, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8); bottomMargin = px(8) })
+        }
+
         if (ordered.isNotEmpty()) {
             root.addView(withSub)
             root.addView(section("صيغة الترجمة"))
@@ -817,13 +907,13 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
     }
 
     // ---------- تحميل الملفات ----------
-    private fun downloadFile(url: String, name: String): String? {
+    private fun downloadFile(url: String, name: String, quiet: Boolean = false): String? {
         return try {
             val clean = safe(name)
-            val t = DownloadService.enqueue(act, url, clean, CookieManager.getInstance().getCookie(url) ?: "", ua, web.url ?: "")
+            val t = DownloadService.enqueue(act, url, clean, CookieManager.getInstance().getCookie(url) ?: "", ua, web.url ?: "", cachedPoster)
             if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(act, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
-            toast(if (Prefs.get(act, Prefs.WIFI_ONLY, false)) "انضاف للتحميلات (واي فاي فقط): $clean" else "بدأ التحميل: $clean")
+            if (!quiet) toast(if (Prefs.get(act, Prefs.WIFI_ONLY, false)) "انضاف للتحميلات (واي فاي فقط): $clean" else "بدأ التحميل: $clean")
             t.id
         } catch (e: Exception) {
             log("DL ERR ${e.message}")

@@ -58,7 +58,7 @@
             android:label="مشغّل CN"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
-            android:launchMode="singleTask"
+            android:launchMode="standard"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:theme="@style/Theme.CNMovie">
             <!-- يطلع مشغّل CN بقائمة «فتح بواسطة» لأي فيديو بالجهاز -->
@@ -73,6 +73,11 @@
                 <data android:scheme="file" android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".LibraryActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CNMovie" />
+
         <service
             android:name=".DownloadService"
             android:exported="false"

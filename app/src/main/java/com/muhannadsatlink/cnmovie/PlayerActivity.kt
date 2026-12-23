@@ -109,6 +109,8 @@ class PlayerActivity : AppCompatActivity() {
             else Toast.makeText(this, "ماكو ترجمة لهذا الفيلم — اضغط «ملف ترجمة» واختارها", Toast.LENGTH_LONG).show()
         }
         layer.addPill("ملف ترجمة") { pickSub.launch(arrayOf("*/*")) }
+        layer.addPill("السابقة") { jump(-1) }
+        layer.addPill("التالية") { jump(1) }
         boostBtn = layer.addPill("الصوت 100%") { cycleBoost() }
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -149,6 +151,57 @@ class PlayerActivity : AppCompatActivity() {
             Toast.makeText(this, "كمّلنا من وين وقفت", Toast.LENGTH_SHORT).show()
         }
         player.playWhenReady = true
+        // الحلقة التالية تلقائياً لما تخلص الحلقة
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != androidx.media3.common.Player.STATE_ENDED) return
+                prefs.edit().putLong(key, 0L).apply()
+                if (!Prefs.get(this@PlayerActivity, "autoNextLocal", true) || neighbor(1) == null) return
+                Toast.makeText(this@PlayerActivity, "الحلقة التالية بعد 5 ثواني…", Toast.LENGTH_SHORT).show()
+                view.postDelayed({ if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) jump(1) }, 5000)
+            }
+        })
+    }
+
+    // ---------- التالي / السابق من الملفات المحمّلة ----------
+    private val epRx = Regex("^(.*?)[ ._-]+S(\\d{1,2})E(\\d{1,3})", RegexOption.IGNORE_CASE)
+
+    /** كل فيديوهات مجلد CN.MOVIE بنفس المسلسل، مرتّبة بالموسم والحلقة */
+    private fun episodes(): List<Pair<Uri, String>> {
+        val me = epRx.find(intent.getStringExtra("title") ?: "") ?: return emptyList()
+        val series = me.groupValues[1].trim().lowercase()
+        val all = ArrayList<Pair<Uri, String>>()
+        DlStore.all(this).filter { it.status == "done" && it.uri.isNotEmpty() }.forEach { all += Uri.parse(it.uri) to it.name }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                contentResolver.query(col, arrayOf(android.provider.MediaStore.Downloads._ID, android.provider.MediaStore.Downloads.DISPLAY_NAME),
+                    "${android.provider.MediaStore.Downloads.RELATIVE_PATH} LIKE ?", arrayOf("%CN.MOVIE%"), null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val n = c.getString(1) ?: continue
+                        if (Regex("\\.(mp4|mkv|webm|m4v)$", RegexOption.IGNORE_CASE).containsMatchIn(n) && all.none { it.second == n })
+                            all += android.content.ContentUris.withAppendedId(col, c.getLong(0)) to n
+                    }
+                }
+            }
+        } catch (_: Throwable) { }
+        return all.mapNotNull { p -> epRx.find(p.second)?.let { m -> if (m.groupValues[1].trim().lowercase() == series) Triple(p, m.groupValues[2].toInt(), m.groupValues[3].toInt()) else null } }
+            .sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
+    }
+
+    private fun neighbor(dir: Int): Pair<Uri, String>? {
+        val list = episodes(); val cur = intent.getStringExtra("title") ?: return null
+        val i = list.indexOfFirst { it.second == cur }
+        return if (i < 0) null else list.getOrNull(i + dir)
+    }
+
+    private fun jump(dir: Int) {
+        val n = neighbor(dir)
+        if (n == null) { Toast.makeText(this, if (dir > 0) "ما اكو حلقة تالية محمّلة" else "ما اكو حلقة سابقة محمّلة", Toast.LENGTH_SHORT).show(); return }
+        prefs.edit().putLong(key, if (player.duration > 0 && player.currentPosition > player.duration - 60_000) 0L else player.currentPosition).apply()
+        val sub = SubFinder.find(this, n.second)
+        finish()
+        start(this, n.first, sub?.first, sub?.second, n.second)
     }
 
     // ---------- تقوية الصوت ----------

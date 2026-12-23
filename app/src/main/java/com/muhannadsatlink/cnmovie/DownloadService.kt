@@ -34,16 +34,17 @@ data class DlTask(
     val cookie: String, val ua: String, val referer: String,
     var total: Long = -1, var done: Long = 0,
     var status: String = "queued", // queued, running, paused, done, failed, wifi
-    var uri: String = "", var error: String = "", val created: Long = System.currentTimeMillis()
+    var uri: String = "", var error: String = "", val created: Long = System.currentTimeMillis(),
+    var poster: String = ""
 ) {
     fun json() = JSONObject().apply {
         put("id", id); put("url", url); put("name", name); put("cookie", cookie); put("ua", ua); put("referer", referer)
-        put("total", total); put("done", done); put("status", status); put("uri", uri); put("error", error); put("created", created)
+        put("total", total); put("done", done); put("status", status); put("uri", uri); put("error", error); put("created", created); put("poster", poster)
     }
     companion object {
         fun of(o: JSONObject) = DlTask(o.getString("id"), o.getString("url"), o.getString("name"), o.optString("cookie"),
             o.optString("ua"), o.optString("referer"), o.optLong("total", -1), o.optLong("done"), o.optString("status"),
-            o.optString("uri"), o.optString("error"), o.optLong("created"))
+            o.optString("uri"), o.optString("error"), o.optLong("created"), o.optString("poster"))
     }
 }
 
@@ -80,8 +81,9 @@ class DownloadService : Service() {
         private const val CH = "downloads"
         const val START = "start"; const val PAUSE = "pause"; const val CANCEL = "cancel"
 
-        fun enqueue(c: Context, url: String, name: String, cookie: String, ua: String, referer: String): DlTask {
-            val t = DlTask("d" + System.currentTimeMillis(), url, name, cookie, ua, referer)
+        private var seq = 0
+        fun enqueue(c: Context, url: String, name: String, cookie: String, ua: String, referer: String, poster: String = ""): DlTask {
+            val t = DlTask("d" + System.currentTimeMillis() + "_" + (seq++), url, name, cookie, ua, referer, poster = poster)
             DlStore.put(c, t)
             send(c, START, t.id)
             return t
@@ -148,6 +150,7 @@ class DownloadService : Service() {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             if (cm.isActiveNetworkMetered) { t.status = "wifi"; DlStore.put(this, t); notify(t); return }
         }
+        if (workers.size >= 2) { t.status = "queued"; DlStore.put(this, t); notify(t); return }   // تحميلين بنفس الوقت، والباقي بالدور
         t.status = "running"; t.error = ""; DlStore.put(this, t)
         stopFlags.remove(id)
         val th = Thread { run(t) }
@@ -174,6 +177,8 @@ class DownloadService : Service() {
 
     private fun onIdle() {
         android.os.Handler(mainLooper).post {
+            // نبدي اللي بالدور
+            DlStore.all(this).filter { it.status == "queued" }.sortedBy { it.created }.take((2 - workers.size).coerceAtLeast(0)).forEach { start(it.id) }
             if (workers.isEmpty()) stopIfIdle() else nm.notify(7001, summary())
         }
     }
@@ -296,6 +301,7 @@ class DownloadService : Service() {
             "done" -> b.setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).setContentText("اكتمل التحميل • ${formatSize(t.done)}")
             "paused" -> b.setSmallIcon(android.R.drawable.ic_media_pause).setContentText("متوقف مؤقتاً $pct%")
                 .addAction(0, "استئناف", pi(START, t.id, t.id.hashCode() + 3))
+            "queued" -> b.setSmallIcon(android.R.drawable.stat_sys_download).setContentText("بالدور…")
             "wifi" -> b.setSmallIcon(android.R.drawable.stat_sys_warning).setContentText("بالانتظار للواي فاي")
                 .addAction(0, "استئناف", pi(START, t.id, t.id.hashCode() + 3))
             else -> b.setSmallIcon(android.R.drawable.stat_notify_error).setContentText("فشل التحميل — اضغط استئناف")

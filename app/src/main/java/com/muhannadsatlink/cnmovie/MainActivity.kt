@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(resources, R.raw.intro))
                 logo.setImageDrawable(d)
-                (d as? AnimatedImageDrawable)?.start()
+                (d as? AnimatedImageDrawable)?.apply { repeatCount = AnimatedImageDrawable.REPEAT_INFINITE; start() }
             } catch (_: Throwable) { }
         }
         logo.alpha = 0f
@@ -153,6 +153,8 @@ class MainActivity : AppCompatActivity() {
         downloader = MediaDownloader(this, web)
         downloader.onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
         player.onDownload = { downloader.show() }
+        player.addPill("الحلقة السابقة") { episode(-1) }
+        player.addPill("الحلقة التالية") { episode(1) }
         // حفظ تسجيل الدخول (الكوكيز) بين مرات فتح التطبيق
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -455,6 +457,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun copyDiag() = downloader.copyDiagWithFails()
+
+    /** الانتقال للحلقة التالية/السابقة بمشغّل الموقع */
+    private fun episode(dir: Int) {
+        web.evaluateJavascript("$helperJs\n;(window.CN && CN.episode ? CN.episode($dir) : 'none')") { r ->
+            if (r.contains("ok")) {
+                if (customView != null) exitFullscreen()
+                Toast.makeText(this, if (dir > 0) "الحلقة التالية…" else "الحلقة السابقة…", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(this, if (dir > 0) "ما اكو حلقة تالية" else "ما اكو حلقة سابقة", Toast.LENGTH_SHORT).show()
+        }
+    }
     private val original get() = Prefs.get(this, "original", false)
 
     // ---------- فتح فيديو من الجهاز بمشغّل CN ----------

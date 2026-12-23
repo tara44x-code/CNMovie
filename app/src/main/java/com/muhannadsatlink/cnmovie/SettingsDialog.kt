@@ -39,6 +39,7 @@ object SettingsDialog {
             Prefs.set(a, "original", v)
             Toast.makeText(a, "سكّر التطبيق من الخلفية وافتحه حتى يتطبّق", Toast.LENGTH_LONG).show()
         }
+        sw("الحلقة التالية تلقائياً (المحمّلة)", "بمشغّل CN: لما تخلص الحلقة تبدي اللي بعدها بعد 5 ثواني", "autoNextLocal", true)
         sw("التحميل بالواي فاي فقط", "التحميلات ما تستهلك بيانات الموبايل", Prefs.WIFI_ONLY, false)
         sw("قفل التطبيق", "بالبصمة أو رمز الجهاز عند الفتح", Prefs.LOCK, false) { b, v ->
             if (!v) { Prefs.set(a, Prefs.LOCK, false); return@sw }

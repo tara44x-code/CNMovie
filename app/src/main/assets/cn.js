@@ -2,14 +2,14 @@
 (function () {
   if (window.__cnHook) return;
   window.__cnHook = true;
-  var M = window.__cnMedia = { v: {}, s: {}, log: [], body: {}, fail: [] };
+  var M = window.__cnMedia = { v: {}, s: {}, log: [], body: {}, fail: [], eps: {} };
   function failed(u, st) { if (M.fail.length < 30) M.fail.push(st + ' ' + String(u).slice(0, 200)); }
   var RX = /https?:\/\/[^"'\s\\<>]+?\.(mp4|mkv|webm|m4v|srt|vtt|ass|ssa)(\?[^"'\s\\<>]*)?/gi;
   var curPath = location.pathname;
   function fresh() {
     if (location.pathname === curPath) return;
     curPath = location.pathname;
-    M.v = {}; M.s = {}; M.body = {}; M.meta = null;  // فيلم جديد: ننسى روابط الفيلم القديم
+    M.v = {}; M.s = {}; M.body = {}; M.meta = null;  // فيلم جديد: ننسى روابط الفيلم القديم (الحلقات نخليها)
   }
   function add(u, label) {
     fresh();
@@ -30,9 +30,13 @@
       if (here || !M.meta) M.meta = {
         en: en || '', ar: ar || '', year: String(o.year || o.releaseYear || '').slice(0, 4),
         season: o.season || o.seasonNumber || '', ep: o.episodeNummer || o.episodeNumber || o.episode || '',
-        series: String(o.kind || o.type || '').toLowerCase(), here: here
+        series: String(o.kind || o.type || '').toLowerCase(), here: here,
+        poster: o.imgObjUrl || o.imgMediumThumbObjUrl || o.img || o.poster || o.imgThumbObjUrl || ''
       };
     }
+    // حلقات المسلسل (للتالي/السابق وتحميل الموسم)
+    var eid = o.nb || o.id, en2 = o.episodeNummer || o.episodeNumber || o.episode, sn2 = o.season || o.seasonNumber;
+    if (eid && en2 && sn2 && !isNaN(+en2) && !isNaN(+sn2)) M.eps[String(eid)] = { s: +sn2, e: +en2 };
     var label = '';
     for (var k = 0; k < LKEYS.length && !label; k++) {
       var x = o[LKEYS[k]];
@@ -277,7 +281,7 @@ window.CNSub = function (id, url, wantAr) {
     }
   }
   // ---------- حذف عناصر ما نحتاجها من القائمة ----------
-  var HIDE = ['مركز المساعدة', 'تطبيقات شبكتي'];
+  var HIDE = ['مركز المساعدة', 'تطبيقات شبكتي', 'كود الجهاز', 'التحقق من كود', 'التحقق من الكود'];
   function hideEl(e) { if (e) e.style.setProperty('display', 'none', 'important'); }
   function prune() {
     var els = document.querySelectorAll('a,button,li,span,div,p');
@@ -286,6 +290,22 @@ window.CNSub = function (id, url, wantAr) {
       if (e.childElementCount > 2) continue;
       var t = txt(e);
       if (HIDE.indexOf(t) !== -1) hideEl(e.closest('li,a,button,mat-list-item,[role=listitem],[role=menuitem]') || e.parentElement);
+    }
+    // «كود الجهاز»: نخفي الحقل اللي بين العنوان والزر هم
+    for (var q = 0; q < els.length; q++) {
+      if (txt(els[q]) !== 'كود الجهاز' || els[q].childElementCount > 1) continue;
+      var nx = els[q].nextElementSibling, guard = 0;
+      while (nx && guard++ < 4) { var nt = txt(nx); hideEl(nx); if (nt.indexOf('التحقق') !== -1) break; nx = nx.nextElementSibling; }
+      var pb = els[q].parentElement;
+      if (pb && pb.querySelectorAll('input').length <= 1 && txt(pb).length < 60) hideEl(pb);
+    }
+    // سطر «Cinemana 2026 Powered by شبكتي» بأسفل الصفحات
+    for (var f = 0; f < els.length; f++) {
+      var ft = txt(els[f]);
+      if (ft.length > 60 || !/powered\s*by/i.test(ft)) continue;
+      var fb = els[f];
+      for (var u2 = 0; u2 < 3 && fb.parentElement && /powered\s*by/i.test(txt(fb.parentElement)) && txt(fb.parentElement).length < 80; u2++) fb = fb.parentElement;
+      hideEl(fb);
     }
     var soc = document.querySelectorAll('a[href*="twitter.com"],a[href*="x.com/"],a[href*="youtube.com"],a[href*="youtu.be"],a[href*="t.me/"],a[href*="telegram"],a[href*="instagram.com"],a[href*="facebook.com"],a[href*="tiktok.com"]');
     var parents = [];
@@ -377,6 +397,40 @@ window.CNSub = function (id, url, wantAr) {
 
   window.CN = {
     skip: skip,
+    // الحلقة التالية (1) أو السابقة (-1)
+    episode: function (dir) {
+      var M = window.__cnMedia || {}, eps = M.eps || {};
+      var ids = location.pathname.match(/\d{3,}/g); var cur = ids ? ids[ids.length - 1] : '';
+      var me = eps[cur];
+      var target = null;
+      if (me) {
+        var list = Object.keys(eps).map(function (k) { return { id: k, s: eps[k].s, e: eps[k].e }; })
+          .sort(function (a, b) { return a.s - b.s || a.e - b.e; });
+        for (var i = 0; i < list.length; i++) if (list[i].id === cur) { target = list[i + dir]; break; }
+      }
+      if (!target) {
+        // احتياط: روابط الحلقات بالصفحة
+        var as = document.querySelectorAll('a[href*="/video/"]'), found = [];
+        for (var j = 0; j < as.length; j++) {
+          var m = txt(as[j]).match(/(?:الحلقة|حلقة|episode|ep)\s*(\d+)/i), id = (as[j].href.match(/\/(\d{3,})(?:[/?#]|$)/) || [])[1];
+          if (m && id) found.push({ id: id, e: +m[1] });
+        }
+        var cn = me ? me.e : null;
+        if (cn != null) target = found.filter(function (x) { return x.e === cn + dir; })[0] || null;
+      }
+      if (!target) return 'none';
+      location.href = location.href.replace(cur, target.id);
+      return 'ok';
+    },
+    // حلقات نفس الموسم للفيديو الحالي (لتحميل الموسم)
+    season: function () {
+      var M = window.__cnMedia || {}, eps = M.eps || {};
+      var ids = location.pathname.match(/\d{3,}/g); var cur = ids ? ids[ids.length - 1] : '';
+      var me = eps[cur]; if (!me) return '';
+      var out = Object.keys(eps).filter(function (k) { return eps[k].s === me.s; })
+        .map(function (k) { return { id: k, s: eps[k].s, e: eps[k].e }; }).sort(function (a, b) { return a.e - b.e; });
+      return JSON.stringify(out);
+    },
     search: function () {
       var inp = firstVisible(['input[type=search]', 'input[placeholder*="بحث"]', 'input[placeholder*="earch"]']);
       if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); inp.click(); return 'ok'; }
