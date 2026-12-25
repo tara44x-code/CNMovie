@@ -348,6 +348,7 @@ window.CNSub = function (id, url, wantAr) {
           }
         }
         v.addEventListener('loadedmetadata', tryRestore);
+        v.addEventListener('playing', function () { try { CNApp.playing(location.pathname); } catch (e) {} });
         v.addEventListener('playing', tryRestore);
         v.addEventListener('timeupdate', function () {
           if (!v.duration || !isFinite(v.duration) || Date.now() - last < 5000) return;

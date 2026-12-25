@@ -163,6 +163,7 @@ class MainActivity : AppCompatActivity() {
         // الصفحة تبلّغنا لما تجهز (بعد تخطي صفحة «حمّل التطبيق»)
         web.addJavascriptInterface(object {
             @JavascriptInterface fun ready() { runOnUiThread { hideSplash() } }
+            @JavascriptInterface fun playing(path: String) { runOnUiThread { onPlaying(path) } }
             @JavascriptInterface fun toast(msg: String) { runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show() } }
             @JavascriptInterface fun subResult(id: String, kind: String, data: String) { downloader.onSubResult(id, kind, data) }
         }, "CNApp")
@@ -196,7 +197,10 @@ class MainActivity : AppCompatActivity() {
             private var lastPath: String? = null
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 val path = url?.let { Uri.parse(it).path }
-                if (path != lastPath) { lastPath = path; downloader.clear() }
+                if (path != lastPath) {
+                    lastPath = path; downloader.clear()
+                    if (url != null && !original) maybeResumeSeries(url)
+                }
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -459,15 +463,65 @@ class MainActivity : AppCompatActivity() {
 
     fun copyDiag() = downloader.copyDiagWithFails()
 
-    /** الانتقال للحلقة التالية/السابقة بمشغّل الموقع */
+    private fun currentId(url: String? = web.url) = url?.let { Regex("/video/(?:[a-z]{2}/)?(\\d+)").find(it)?.groupValues?.get(1) }
+    private var skipPromptFor: String? = null
+
+    /** الانتقال للحلقة التالية/السابقة: من قائمة حلقات نفس المسلسل بسينمانا */
     private fun episode(dir: Int) {
-        web.evaluateJavascript("$helperJs\n;(window.CN && CN.episode ? CN.episode($dir) : 'none')") { r ->
-            if (r.contains("ok")) {
+        val id = currentId() ?: run { Toast.makeText(this, "افتح حلقة أولاً", Toast.LENGTH_SHORT).show(); return }
+        val url = web.url ?: return
+        Toast.makeText(this, "جارِ جلب الحلقات…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val list = downloader.seasonEpisodes(id)
+            val i = list.indexOfFirst { it.id == id }
+            val target = if (i >= 0) list.getOrNull(i + dir) else null
+            runOnUiThread {
+                if (target == null) {
+                    Toast.makeText(this, if (list.isEmpty()) "هذا مو مسلسل" else if (dir > 0) "هاي آخر حلقة" else "هاي أول حلقة", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
                 if (customView != null) exitFullscreen()
-                Toast.makeText(this, if (dir > 0) "الحلقة التالية…" else "الحلقة السابقة…", Toast.LENGTH_SHORT).show()
-            } else Toast.makeText(this, if (dir > 0) "ما اكو حلقة تالية" else "ما اكو حلقة سابقة", Toast.LENGTH_SHORT).show()
-        }
+                skipPromptFor = target.id
+                Toast.makeText(this, "الموسم ${target.season} • الحلقة ${target.ep}", Toast.LENGTH_SHORT).show()
+                web.loadUrl(url.replace("/$id", "/${target.id}"))
+            }
+        }.start()
     }
+
+    // ---------- آخر مشاهدة للمسلسل ----------
+    private fun seriesKey(list: List<MediaDownloader.Ep>) = list.minOf { it.id.toLongOrNull() ?: Long.MAX_VALUE }.toString()
+
+    /** الصفحة بلّغت إن الفيديو اشتغل: نحفظه كآخر حلقة لمسلسله */
+    private fun onPlaying(path: String) {
+        val id = currentId(path) ?: return
+        Thread {
+            val list = downloader.seasonEpisodes(id)
+            val me = list.firstOrNull { it.id == id } ?: return@Thread
+            getSharedPreferences("lastEp", MODE_PRIVATE).edit().putString(seriesKey(list), "${me.id}|${me.season}|${me.ep}").apply()
+        }.start()
+    }
+
+    /** فتحت حلقة من مسلسل شفت منه قبل: نسأل إذا يكمل من آخر حلقة */
+    private fun maybeResumeSeries(url: String) {
+        val id = currentId(url) ?: return
+        if (skipPromptFor == id) { skipPromptFor = null; return }
+        Thread {
+            val list = downloader.seasonEpisodes(id)
+            if (list.isEmpty() || list.none { it.id == id }) return@Thread
+            val saved = getSharedPreferences("lastEp", MODE_PRIVATE).getString(seriesKey(list), null) ?: return@Thread
+            val p = saved.split('|'); if (p.size < 3 || p[0] == id) return@Thread
+            runOnUiThread {
+                if (currentId() != id || isFinishing) return@runOnUiThread
+                AlertDialog.Builder(this, R.style.Theme_CNMovie_Dialog)
+                    .setTitle("كمّل المشاهدة")
+                    .setMessage("آخر شي شفته من هذا المسلسل: الموسم ${p[1]} • الحلقة ${p[2]}.\nتريد تكمل من وين وقفت؟")
+                    .setPositiveButton("كمّل") { _, _ -> skipPromptFor = p[0]; web.loadUrl((web.url ?: url).replace("/$id", "/${p[0]}")) }
+                    .setNegativeButton("لا", null)
+                    .show().window?.decorView?.setBackgroundColor(Color.parseColor("#12101F"))
+            }
+        }.start()
+    }
+
     private val original get() = Prefs.get(this, "original", false)
 
     // ---------- فتح فيديو من الجهاز بمشغّل CN ----------

@@ -186,14 +186,53 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
 
     fun show() {
         loadTitle {
-            web.evaluateJavascript("(window.CN && CN.season) ? CN.season() : ''") { raw ->
-                seasonEps = try {
-                    val a = org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)
-                    (0 until a.length()).map { i -> a.getJSONObject(i).let { Triple(it.getString("id"), it.getInt("s"), it.getInt("e")) } }
-                } catch (_: Throwable) { emptyList() }
-                showNow()
+            val id = Regex("\\d{3,}").findAll(web.url ?: "").lastOrNull()?.value
+            Thread {
+                val list = if (id != null) seasonEpisodes(id) else emptyList()
+                val me = list.firstOrNull { it.id == id }
+                seasonEps = if (me == null) emptyList() else list.filter { it.season == me.season }.map { Triple(it.id, it.season, it.ep) }
+                act.runOnUiThread { showNow() }
+            }.start()
+        }
+    }
+
+    // ---------- حلقات المسلسل من سينمانا نفسها (videoSeason) ----------
+    data class Ep(val id: String, val season: Int, val ep: Int)
+    private val seasonCache = java.util.concurrent.ConcurrentHashMap<String, List<Ep>>()
+
+    private fun collectEps(node: Any?, out: MutableMap<String, Ep>) {
+        when (node) {
+            is org.json.JSONArray -> for (i in 0 until node.length()) collectEps(node.opt(i), out)
+            is JSONObject -> {
+                val id = node.optString("nb").ifBlank { node.optString("id") }
+                val e = (node.opt("episodeNummer") ?: node.opt("episodeNumber") ?: node.opt("episode"))?.toString()?.toIntOrNull()
+                val s = (node.opt("season") ?: node.opt("seasonNumber"))?.toString()?.toIntOrNull()
+                if (id.isNotBlank() && e != null && s != null) out[id] = Ep(id, s, e)
+                node.keys().forEach { k -> val v = node.opt(k); if (v is JSONObject || v is org.json.JSONArray) collectEps(v, out) }
             }
         }
+    }
+
+    private fun apiJson(path: String): Any? = try {
+        org.json.JSONTokener(String(fetch("https://cinemana.shabakaty.com/api/android/$path", 10000), Charsets.UTF_8).trim()).nextValue()
+    } catch (e: Throwable) { log("API $path ${e.message}"); null }
+
+    /** كل حلقات المسلسل اللي ينتمي إله هذا الفيديو، مرتّبة (يشتغل على خيط جانبي فقط) */
+    fun seasonEpisodes(id: String): List<Ep> {
+        seasonCache[id]?.let { return it }
+        val out = LinkedHashMap<String, Ep>()
+        collectEps(apiJson("videoSeason/id/$id"), out)
+        if (out.isEmpty()) {
+            // إذا يحتاج رقم المسلسل الأصلي نجيبه من معلومات الفيديو
+            val info = apiJson("allVideoInfo/id/$id") as? JSONObject
+            val root = listOf("rootSeries", "rootSeriesId", "seriesId", "parentId", "series_id").firstNotNullOfOrNull { k ->
+                info?.optString(k)?.takeIf { it.isNotBlank() && it != "0" && it != "null" } }
+            if (root != null) collectEps(apiJson("videoSeason/id/$root"), out)
+        }
+        val list = out.values.sortedWith(compareBy({ it.season }, { it.ep }))
+        log("SEASON id=$id episodes=${list.size}")
+        if (list.isNotEmpty()) list.forEach { seasonCache[it.id] = list }
+        return list
     }
 
     // ---------- تحميل موسم كامل ----------
