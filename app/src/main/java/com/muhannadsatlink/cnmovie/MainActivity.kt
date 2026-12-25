@@ -154,8 +154,6 @@ class MainActivity : AppCompatActivity() {
         downloader = MediaDownloader(this, web)
         downloader.onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
         player.onDownload = { downloader.show() }
-        player.addPill("الحلقة السابقة") { episode(-1) }
-        player.addPill("الحلقة التالية") { episode(1) }
         // حفظ تسجيل الدخول (الكوكيز) بين مرات فتح التطبيق
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
