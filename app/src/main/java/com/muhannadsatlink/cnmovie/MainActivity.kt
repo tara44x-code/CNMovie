@@ -473,8 +473,14 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "جارِ جلب الحلقات…", Toast.LENGTH_SHORT).show()
         Thread {
             val list = downloader.seasonEpisodes(id)
-            val i = list.indexOfFirst { it.id == id }
-            val target = if (i >= 0) list.getOrNull(i + dir) else null
+            val me = list.firstOrNull { it.id == id }
+            // التالي: نفس الموسم الحلقة +1، وإذا خلص الموسم أول حلقة بالموسم الجاي (والسابق بالعكس)
+            val target = if (me == null) null else if (dir > 0)
+                list.filter { it.season == me.season && it.ep > me.ep }.minByOrNull { it.ep }
+                    ?: list.filter { it.season > me.season }.minWithOrNull(compareBy({ it.season }, { it.ep }))
+            else
+                list.filter { it.season == me.season && it.ep < me.ep }.maxByOrNull { it.ep }
+                    ?: list.filter { it.season < me.season }.maxWithOrNull(compareBy({ it.season }, { it.ep }))
             runOnUiThread {
                 if (target == null) {
                     Toast.makeText(this, if (list.isEmpty()) "هذا مو مسلسل" else if (dir > 0) "هاي آخر حلقة" else "هاي أول حلقة", Toast.LENGTH_SHORT).show()

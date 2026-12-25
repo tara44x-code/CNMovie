@@ -207,7 +207,8 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
                 val id = node.optString("nb").ifBlank { node.optString("id") }
                 val e = (node.opt("episodeNummer") ?: node.opt("episodeNumber") ?: node.opt("episode"))?.toString()?.toIntOrNull()
                 val s = (node.opt("season") ?: node.opt("seasonNumber"))?.toString()?.toIntOrNull()
-                if (id.isNotBlank() && e != null && s != null) out[id] = Ep(id, s, e)
+                // نتجاهل موسم/حلقة 0 (معلومات المسلسل نفسه) وما نكتب فوق حلقة صحيحة
+                if (id.isNotBlank() && e != null && s != null && e > 0 && s > 0 && !out.containsKey(id)) out[id] = Ep(id, s, e)
                 node.keys().forEach { k -> val v = node.opt(k); if (v is JSONObject || v is org.json.JSONArray) collectEps(v, out) }
             }
         }
@@ -230,7 +231,7 @@ class MediaDownloader(private val act: AppCompatActivity, private val web: WebVi
             if (root != null) collectEps(apiJson("videoSeason/id/$root"), out)
         }
         val list = out.values.sortedWith(compareBy({ it.season }, { it.ep }))
-        log("SEASON id=$id episodes=${list.size}")
+        log("SEASON id=$id episodes=${list.size} me=${list.firstOrNull { it.id == id }} seasons=${list.map { it.season }.distinct()}")
         if (list.isNotEmpty()) list.forEach { seasonCache[it.id] = list }
         return list
     }
