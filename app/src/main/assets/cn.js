@@ -348,11 +348,15 @@ window.CNSub = function (id, url, wantAr) {
           }
         }
         v.addEventListener('loadedmetadata', tryRestore);
-        v.addEventListener('playing', function () { try { CNApp.playing(location.pathname); } catch (e) {} });
         v.addEventListener('playing', tryRestore);
         v.addEventListener('timeupdate', function () {
           if (!v.duration || !isFinite(v.duration) || Date.now() - last < 5000) return;
           last = Date.now();
+          // آخر حلقة للمسلسل: بس بعد ما يشوف منها دقيقة فعلاً (مو التشغيل التلقائي)
+          if (v.currentTime > 60 && !v.paused && v.__cnRep !== location.pathname) {
+            v.__cnRep = location.pathname;
+            try { CNApp.playing(location.pathname); } catch (e) {}
+          }
           try {
             if (v.currentTime > v.duration - 60) localStorage.removeItem(key());
             else if (v.currentTime > 30) localStorage.setItem(key(), String(v.currentTime));
